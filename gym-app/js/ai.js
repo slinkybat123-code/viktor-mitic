@@ -48,7 +48,7 @@ export async function load(name, onProgress = () => {}) {
     loadedId = id;
     return engine;
   })();
-  try { return await loading; } finally { loading = null; }
+  try { return await loading; } catch (e) { engine = null; loadedId = null; throw fail(e); } finally { loading = null; }
 }
 
 const SCHEMA = {
@@ -80,8 +80,21 @@ Examples:
 "two eggs and toast" -> {"action":"log_food","exercise":"","sets":[],"unit":"${unit}","food":"Two eggs and toast","kcal":300,"protein":15,"bodyweight":0,"bodyfat":0,"split":"none"}
 "leg day today" -> {"action":"start_workout","exercise":"","sets":[],"unit":"${unit}","food":"","kcal":0,"protein":0,"bodyweight":0,"bodyfat":0,"split":"legs"}`;
 
+/** Turns any thrown value into an Error with a readable message. If the GPU was lost, the engine is dropped so it can start again. */
+function fail(e) {
+  const msg = e?.message || (typeof e === 'string' ? e : '') || 'unknown error';
+  if (/device|lost|instance|webgpu|gpu/i.test(msg) || !e?.message) {
+    engine = null; loadedId = null;
+    return new Error('the phone stopped the AI to free memory. Close other apps, then turn the AI coach on again (or pick the Lite model in settings).');
+  }
+  return new Error(msg);
+}
+
 /** Reads a free-text message into a structured record. The app always asks the person to confirm it. */
-export async function interpret(text, { names, unit, current }) {
+export async function interpret(text, opts) {
+  try { return await interpretRaw(text, opts); } catch (e) { throw fail(e); }
+}
+async function interpretRaw(text, { names, unit, current }) {
   if (!engine) throw new Error('The AI coach is not loaded.');
   const r = await engine.chat.completions.create({
     messages: [{ role: 'system', content: sys(names, unit, current) }, { role: 'user', content: text }],
@@ -94,6 +107,9 @@ export async function interpret(text, { names, unit, current }) {
 
 /** Answers a question with the person's own numbers. Streams text to onText. */
 export async function answer(question, facts, onText = () => {}) {
+  try { return await answerRaw(question, facts, onText); } catch (e) { throw fail(e); }
+}
+async function answerRaw(question, facts, onText) {
   if (!engine) throw new Error('The AI coach is not loaded.');
   const chunks = await engine.chat.completions.create({
     messages: [
